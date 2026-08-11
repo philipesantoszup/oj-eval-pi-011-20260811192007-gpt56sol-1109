@@ -7,74 +7,148 @@
 
 namespace sjtu {
 /**
- * @brief a container like std::priority_queue which is a heap internal.
- * **Exception Safety**: The `Compare` operation might throw exceptions for certain data.
- * In such cases, any ongoing operation should be terminated, and the priority queue should be restored to its original state before the operation began.
+ * A mergeable max-priority queue implemented as a leftist heap.
+ *
+ * Comparisons in meld are all performed on the way down, while pointer
+ * changes are performed only on the way back up.  Consequently, if a
+ * comparison throws, neither input tree has been changed.
  */
-template<typename T, class Compare = std::less<T>>
+template<typename T, class Compare = std::less<T> >
 class priority_queue {
+private:
+	struct node {
+		T value;
+		node *left, *right;
+		size_t dist;
+
+		explicit node(const T &v)
+			: value(v), left(NULL), right(NULL), dist(1) {}
+	};
+
+	node *root;
+	size_t count;
+	Compare comp;
+
+	static size_t rank(node *p) { return p == NULL ? 0 : p->dist; }
+
+	bool less_than(const T &a, const T &b) {
+		try {
+			return comp(a, b);
+		} catch (...) {
+			throw runtime_error();
+		}
+	}
+
+	/* No links are changed until the recursive call has succeeded. */
+	node *meld(node *a, node *b) {
+		if (a == NULL) return b;
+		if (b == NULL) return a;
+		if (less_than(a->value, b->value)) {
+			node *tmp = a;
+			a = b;
+			b = tmp;
+		}
+		node *new_right = meld(a->right, b);
+		a->right = new_right;
+		if (rank(a->left) < rank(a->right)) {
+			node *tmp = a->left;
+			a->left = a->right;
+			a->right = tmp;
+		}
+		a->dist = rank(a->right) + 1;
+		return a;
+	}
+
+	/* Iterative destruction avoids overflowing the stack on a long left arm. */
+	static void clear(node *p) {
+		while (p != NULL) {
+			if (p->left == NULL) {
+				node *next = p->right;
+				delete p;
+				p = next;
+			} else {
+				node *next = p->left;
+				p->left = next->right;
+				next->right = p;
+				p = next;
+			}
+		}
+	}
+
+	static node *clone(const node *p) {
+		if (p == NULL) return NULL;
+		node *q = new node(p->value);
+		q->dist = p->dist;
+		try {
+			q->left = clone(p->left);
+			q->right = clone(p->right);
+		} catch (...) {
+			clear(q);
+			throw;
+		}
+		return q;
+	}
+
 public:
-	/**
-	 * @brief default constructor
-	 */
-	priority_queue() {}
+	priority_queue() : root(NULL), count(0), comp() {}
 
-	/**
-	 * @brief copy constructor
-	 * @param other the priority_queue to be copied
-	 */
-	priority_queue(const priority_queue &other) {}
+	priority_queue(const priority_queue &other)
+		: root(NULL), count(other.count), comp(other.comp) {
+		root = clone(other.root);
+	}
 
-	/**
-	 * @brief deconstructor
-	 */
-	~priority_queue() {}
+	~priority_queue() { clear(root); }
 
-	/**
-	 * @brief Assignment operator
-	 * @param other the priority_queue to be assigned from
-	 * @return a reference to this priority_queue after assignment
-	 */
-	priority_queue &operator=(const priority_queue &other) {}
+	priority_queue &operator=(const priority_queue &other) {
+		if (this == &other) return *this;
+		priority_queue tmp(other);
+		node *old_root = root;
+		root = tmp.root;
+		tmp.root = old_root;
+		size_t old_count = count;
+		count = tmp.count;
+		tmp.count = old_count;
+		return *this;
+	}
 
-	/**
-	 * @brief get the top element of the priority queue.
-	 * @return a reference of the top element.
-	 * @throws container_is_empty if empty() returns true
-	 */
-	const T & top() const {}
+	const T &top() const {
+		if (root == NULL) throw container_is_empty();
+		return root->value;
+	}
 
-	/**
-	 * @brief push new element to the priority queue.
-	 * @param e the element to be pushed
-	 */
-	void push(const T &e) {}
+	void push(const T &e) {
+		node *fresh = new node(e);
+		try {
+			node *result = meld(root, fresh);
+			root = result;
+			++count;
+		} catch (...) {
+			delete fresh;
+			throw;
+		}
+	}
 
-	/**
-	 * @brief delete the top element from the priority queue.
-	 * @throws container_is_empty if empty() returns true
-	 */
-	void pop() {}
+	void pop() {
+		if (root == NULL) throw container_is_empty();
+		node *old = root;
+		node *result = meld(old->left, old->right);
+		root = result;
+		--count;
+		delete old;
+	}
 
-	/**
-	 * @brief return the number of elements in the priority queue.
-	 * @return the number of elements.
-	 */
-	size_t size() const {}
+	size_t size() const { return count; }
 
-	/**
-	 * @brief check if the container is empty.
-	 * @return true if it is empty, false otherwise.
-	 */
-	bool empty() const {}
+	bool empty() const { return count == 0; }
 
-	/**
-	 * @brief merge another priority_queue into this one.
-	 * The other priority_queue will be cleared after merging.
-	 * The complexity is at most O(logn).
-	 * @param other the priority_queue to be merged.
-	 */
-	void merge(priority_queue &other) {}
+	void merge(priority_queue &other) {
+		if (this == &other || other.root == NULL) return;
+		node *result = meld(root, other.root);
+		root = result;
+		count += other.count;
+		other.root = NULL;
+		other.count = 0;
+	}
 };
 
 }
